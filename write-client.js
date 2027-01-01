@@ -11,6 +11,7 @@
   'use strict';
 
   var passwords = {};          // { scout, admin, superadmin }, memory only
+  var checking = [];           // password checks whose result is still being read
 
   // 1. Capture passwords the server has just accepted.
   var realFetch = window.fetch.bind(window);
@@ -20,13 +21,15 @@
       var url = typeof input === 'string' ? input : (input && input.url) || '';
       if (url.indexOf('/api/check-password') !== -1 && init && init.body) {
         var sent = JSON.parse(init.body);
-        p.then(function (res) { return res.clone().json(); })
+        var capture = p.then(function (res) { return res.clone().json(); })
           .then(function (data) {
             if (data && data.valid && sent.type && typeof sent.password === 'string') {
               passwords[sent.type] = sent.password;
             }
           })
-          .catch(function () {});
+          .catch(function () {})
+          .then(function () { checking = checking.filter(function (c) { return c !== capture; }); });
+        checking.push(capture);
       }
     } catch (e) { /* never break the app's own request */ }
     return p;
@@ -50,6 +53,9 @@
   }
 
   async function send(op, ref, value) {
+    // The app submits right after its password check returns, which can be
+    // before the shim has finished reading the same reply. Wait for it.
+    await Promise.all(checking.slice());
     var auth = currentAuth();
     if (!auth) throw new Error('Not signed in: enter the scout password first.');
     var res = await realFetch('/api/write', {
